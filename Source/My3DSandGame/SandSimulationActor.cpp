@@ -1,6 +1,7 @@
 #include "SandSimulationActor.h"
 #include "Algo/RandomShuffle.h"
 #include "DrawDebugHelpers.h"
+#include "Algo/Unique.h"
 
 
 ASandSimulationActor::ASandSimulationActor()
@@ -9,12 +10,19 @@ ASandSimulationActor::ASandSimulationActor()
 
 	VoxelMeshComponent = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("VoxelMeshComponent"));
 	RootComponent = VoxelMeshComponent;
+
+	VoxelMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	VoxelMeshComponent->SetSimulatePhysics(false);
+	VoxelMeshComponent->SetGenerateOverlapEvents(false);
 }
 
 void ASandSimulationActor::BeginPlay()
 {
 	Super::BeginPlay();
 	InitializeGrid();
+	SpawnTopLayers();      
+	RebuildMeshInstances();
+	DirtyIndices.Empty();
 }
 
 void ASandSimulationActor::Tick(float DeltaTime)
@@ -36,7 +44,7 @@ void ASandSimulationActor::Tick(float DeltaTime)
 
 	StepAccumulator -= StepInterval;
 	SimulationStep();
-	RebuildMeshInstances();
+	UpdateDirtyInstances();
 }
 
 void ASandSimulationActor::InitializeGrid()
@@ -80,7 +88,9 @@ void ASandSimulationActor::ClearBottomLayer()
 	{
 		for (int32 X = 0; X < GridSizeX; X++)
 		{
-			VoxelGrid[GetIndex(X, Y, 0)].bOccupied = false;
+			int32 Idx = GetIndex(X, Y, 0);
+			VoxelGrid[Idx].bOccupied = false;
+			DirtyIndices.Add(Idx);
 		}
 	}
 }
@@ -95,17 +105,109 @@ void ASandSimulationActor::SpawnTopLayers()
 		{
 			for (int32 X = 0; X < GridSizeX; X++)
 			{
-				VoxelGrid[GetIndex(X, Y, Z)].bOccupied = FMath::RandBool();
+				int32 Idx = GetIndex(X, Y, Z);
+				VoxelGrid[Idx].bOccupied = FMath::RandBool();
+				DirtyIndices.Add(Idx);
 			}
 		}
 	}
 }
 
+void ASandSimulationActor::UpdateDirtyInstances()
+{
+	if (DirtyIndices.Num() == 0)
+		return;
+	
+	ActiveVoxelCount = 0;
+
+	int32 Count = 0;
+	bool bAnyUpdate = false;
+	
+	for(int32 Idx : DirtyIndices)
+	{
+		if (Count++ >= MaxUpdatesPerFrame)
+			break;
+		
+		const int32 X = Idx % GridSizeX;
+		const int32 Y = (Idx / GridSizeX) % GridSizeY;
+		const int32 Z = Idx / (GridSizeX * GridSizeY);
+
+		FTransform Transform;
+
+		if (VoxelGrid[Idx].bOccupied)
+		{
+			ActiveVoxelCount++;
+			Transform.SetLocation(FVector(X * VoxelSize, Y* VoxelSize, Z * VoxelSize));
+			Transform.SetScale3D(FVector(VoxelSize / 100.f));
+		}
+		else
+		{
+			Transform.SetScale3D(FVector::ZeroVector);
+		}
+
+		VoxelMeshComponent->UpdateInstanceTransform(Idx, Transform, false, false, true);
+	}
+
+	if (bAnyUpdate)
+		VoxelMeshComponent->MarkRenderStateDirty();
+
+	if (DirtyIndices.Num() > MaxUpdatesPerFrame)
+	{
+		int32 Removed = 0;
+
+		for (auto It = DirtyIndices.CreateIterator(); It && Removed < MaxUpdatesPerFrame; ++It)
+		{
+			It.RemoveCurrent();
+			Removed++;
+		}
+	}
+	else
+		DirtyIndices.Reset();
+}
+
 void ASandSimulationActor::RebuildMeshInstances()
 {
-	TRACE_CPUPROFILER_EVENT_SCOPE(RebuildMeshInstances);
+	TRACE_CPUPROFILER_EVENT_SCOPE(RebuildMeshInstances)
+
+	const int32 TotalVoxels = GridSizeX * GridSizeY * GridSizeZ;
+
+	if (VoxelMeshComponent->GetInstanceCount() != TotalVoxels)
+	{
+		VoxelMeshComponent->ClearInstances();
+		
+		FTransform HiddenTransform;
+		HiddenTransform.SetScale3D(FVector::ZeroVector);
+
+		for (int32 i = 0; i < TotalVoxels; i++)
+			VoxelMeshComponent->AddInstance(HiddenTransform);
+	}
+
+	ActiveVoxelCount = 0;
+	TArray<FTransform> NewTransforms;
+	NewTransforms.SetNum(TotalVoxels);
+
+	for (int32 Z = 0; Z < GridSizeZ; Z++)
+		for (int32 Y = 0; Y < GridSizeY; Y++)
+			for (int32 X = 0; X < GridSizeX; X++)
+			{
+				const int32 Idx = GetIndex(X, Y, Z);
+				FTransform& Transform = NewTransforms[Idx];
+
+				if (VoxelGrid[Idx].bOccupied)
+				{
+					ActiveVoxelCount++;
+					Transform.SetLocation(FVector(X * VoxelSize, Y* VoxelSize, Z * VoxelSize));
+					Transform.SetScale3D(FVector(VoxelSize / 100.f));
+				}
+				else
+				{
+					Transform.SetScale3D(FVector::ZeroVector);
+				}
+			}
+
+	VoxelMeshComponent->BatchUpdateInstancesTransforms(0, NewTransforms, false,true);
 	
-	VoxelMeshComponent->ClearInstances();
+	/*VoxelMeshComponent->ClearInstances();
 	for (int32 Z = 0; Z < GridSizeZ; Z++)
 	for (int32 Y = 0; Y < GridSizeY; Y++)
 	for (int32 X = 0; X < GridSizeX; X++)
@@ -116,7 +218,7 @@ void ASandSimulationActor::RebuildMeshInstances()
 		InstanceTransform.SetLocation(FVector(X * VoxelSize, Y * VoxelSize, Z * VoxelSize));
 		InstanceTransform.SetScale3D(FVector(VoxelSize / 100.f));
 		VoxelMeshComponent->AddInstance(InstanceTransform);
-	}
+	}*/
 }
 
 void ASandSimulationActor::SimulationStep()
@@ -165,8 +267,12 @@ void ASandSimulationActor::SimulationStep()
 					const int32 NIdx = GetIndex(NX, NY, NZ);
 					if (VoxelGrid[NIdx].bOccupied)
 						return false;
-					VoxelGrid[NIdx] = VoxelGrid[Idx];
+					VoxelGrid[NIdx].bOccupied = true;
 					VoxelGrid[Idx].bOccupied = false;
+					
+					DirtyIndices.Add(NIdx);
+					DirtyIndices.Add(Idx);
+					
 					return true;
 				};
 
@@ -175,24 +281,32 @@ void ASandSimulationActor::SimulationStep()
 					continue;
 
 				// 2. Random diagonal lower
-				Algo::RandomShuffle(DiagOffsets);
 				bool bDidMove = false;
-				for (const FIntVector& D : DiagOffsets)
+				
+				int StartDiag = FMath::RandRange(0, 3);
+
+				for (int i = 0; i < 4; i++)
 				{
-					if (TryMove(X + D.X, Y + D.Y, Z + D.Z))
+					const FIntVector& D = DiagOffsets[(StartDiag + i) % 4];
+
+					if (TryMove( X + D.X,  Y + D.Y, Z + D.Z))
 					{
 						bDidMove = true;
 						break;
 					}
 				}
+				
 				if (bDidMove)
 					continue;
 
 				// 3. Random axis-aligned lower
-				Algo::RandomShuffle(SideOffsets);
-				for (const FIntVector& D : SideOffsets)
+				int StartSide = FMath::RandRange(0, 3);
+
+				for (int i = 0; i < 4; i++)
 				{
-					if (TryMove(X + D.X, Y + D.Y, Z + D.Z))
+					const FIntVector& S = SideOffsets[(StartSide + i) % 4];
+
+					if (TryMove( X + S.X,  Y + S.Y, Z + S.Z))
 						break;
 				}
 			}

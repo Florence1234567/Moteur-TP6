@@ -65,7 +65,8 @@ private:
 	void RebuildMeshInstances();
 	void ClearBottomLayer();
 	void SpawnTopLayers();
-
+	void UpdateDirtyInstances();
+	
 	int32 StepCount = 0;
 	int32 ClearStepCount = 0;
 	int32 SpawnStepCount = 0;
@@ -82,4 +83,10 @@ private:
 			&& Y >= 0 && Y < GridSizeY
 			&& Z >= 0 && Z < GridSizeZ;
 	}
+
+	const int32 MaxUpdatesPerFrame = 2000;
+
+	int32 ActiveVoxelCount = 0;
+
+	TSet<int32> DirtyIndices;
 };

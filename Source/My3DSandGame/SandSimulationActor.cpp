@@ -1,4 +1,6 @@
 #include "SandSimulationActor.h"
+
+#include "DataTableEditorUtils.h"
 #include "Algo/RandomShuffle.h"
 #include "DrawDebugHelpers.h"
 #include "Algo/Unique.h"
@@ -231,23 +233,6 @@ void ASandSimulationActor::SimulationStep()
 	if (SpawnInterval > 0 && StepCount % SpawnInterval == 0)
 		SpawnTopLayers();
 
-
-	// Diagonal-down offsets: all 4 corners one level below
-	FIntVector DiagOffsets[4] = {
-		FIntVector( 1,  1, -1),
-		FIntVector( 1, -1, -1),
-		FIntVector(-1,  1, -1),
-		FIntVector(-1, -1, -1)
-	};
-
-	// Axis-aligned same-level offsets
-	FIntVector SideOffsets[4] = {
-		FIntVector( 1,  0, -1),
-		FIntVector(-1,  0, -1),
-		FIntVector( 0,  1, -1),
-		FIntVector( 0, -1, -1)
-	};
-
 	// Process bottom-up so falling sand doesn't get processed twice
 	for (int32 Z = 0; Z < GridSizeZ; Z++)
 	{
@@ -259,14 +244,58 @@ void ASandSimulationActor::SimulationStep()
 				if (!VoxelGrid[Idx].bOccupied)
 					continue;
 
+				auto IsStable = [&](int32 X, int32 Y, int32 Z)
+				{
+					if (Z <= 0)
+						return false;
+
+					const int32 Down = GetIndex(X, Y, Z - 1);
+
+					if (!VoxelGrid[Down].bOccupied)
+						return false;
+
+					bool bLeft = false;
+					bool bRight = false;
+
+					for (const FIntVector& D : DiagOffsets)
+					{
+						if (D.Z != -1)
+							continue;
+
+						int32 NX = X + D.X;
+						int32 NY = Y + D.Y;
+						int32 NZ = Z + D.Z;
+
+						if (!IsValidCoord(NX, NY, NZ))
+							continue;
+
+						if (VoxelGrid[GetIndex(NX, NY, NZ)].bOccupied)
+						{
+							if (D.X < 0)
+								bLeft = true;
+
+							if (D.X > 0)
+								bRight = true;
+						}
+					}
+
+					return bLeft && bRight;
+				};
+				
+				if (IsStable(X, Y, Z))
+					continue;
+				
 				// Helper lambda: attempt to move this voxel to (NX, NY, NZ)
 				auto TryMove = [&](int32 NX, int32 NY, int32 NZ) -> bool
 				{
 					if (!IsValidCoord(NX, NY, NZ))
 						return false;
+					
 					const int32 NIdx = GetIndex(NX, NY, NZ);
+					
 					if (VoxelGrid[NIdx].bOccupied)
 						return false;
+					
 					VoxelGrid[NIdx].bOccupied = true;
 					VoxelGrid[Idx].bOccupied = false;
 					

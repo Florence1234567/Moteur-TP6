@@ -89,4 +89,20 @@ private:
 	int32 ActiveVoxelCount = 0;
 
 	TSet<int32> DirtyIndices;
+
+	// Diagonal-down offsets: all 4 corners one level below
+	FIntVector DiagOffsets[4] = {
+		FIntVector( 1,  1, -1),
+		FIntVector( 1, -1, -1),
+		FIntVector(-1,  1, -1),
+		FIntVector(-1, -1, -1)
+	};
+
+	// Axis-aligned same-level offsets
+	FIntVector SideOffsets[4] = {
+		FIntVector( 1,  0, -1),
+		FIntVector(-1,  0, -1),
+		FIntVector( 0,  1, -1),
+		FIntVector( 0, -1, -1)
+	};
 };

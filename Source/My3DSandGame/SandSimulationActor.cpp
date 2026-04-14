@@ -103,6 +103,8 @@ void ASandSimulationActor::SpawnTopLayers()
 
 void ASandSimulationActor::RebuildMeshInstances()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(RebuildMeshInstances);
+	
 	VoxelMeshComponent->ClearInstances();
 	for (int32 Z = 0; Z < GridSizeZ; Z++)
 	for (int32 Y = 0; Y < GridSizeY; Y++)
@@ -119,6 +121,8 @@ void ASandSimulationActor::RebuildMeshInstances()
 
 void ASandSimulationActor::SimulationStep()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(SimulationStep);
+	
 	++StepCount;
 	if (ClearInterval > 0 && StepCount % ClearInterval == 0)
 		ClearBottomLayer();
